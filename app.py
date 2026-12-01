@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 from db import get_db_connection
 from routes.auth import auth_bp
 from routes.contacts import contacts_bp
-from routes.messages import messages_bp
+from routes.messages import messages_bp, get_group_member_ids
 import os
 
 load_dotenv()
@@ -87,6 +87,8 @@ def update_theme():
 @socketio.on('send_message')
 def handle_message(data):
     sender_id = session.get('user_id')
+    if not sender_id:
+        return
     message_type = data.get('type', 'text')
     recipient_target = data.get('recipient_id')
 
@@ -99,20 +101,35 @@ def handle_message(data):
     sender_username = sender_info['username'] if sender_info else f"User {sender_id}"
 
     if isinstance(recipient_target, str) and recipient_target.startswith('group-'):
-        group_id = int(recipient_target.replace('group-', ''))
+        try:
+            group_id = int(recipient_target.replace('group-', ''))
+        except ValueError:
+            db.close()
+            return
+
+        # Only members can post, and only members receive the message
+        member_ids = get_group_member_ids(cursor, group_id)
+        if sender_id not in member_ids:
+            db.close()
+            emit('message_blocked', {'recipient_id': recipient_target, 'reason': 'not_group_member'}, to=str(sender_id))
+            return
+
         sql = "INSERT INTO messages (sender_id, group_id, content, message_type) VALUES (%s, %s, %s, %s)"
         cursor.execute(sql, (sender_id, group_id, data['message'], message_type))
         db.commit()
         db.close()
 
-        emit('receive_message', {
+        payload = {
             'message': data['message'],
             'recipient_id': recipient_target,
             'sender_id': sender_id,
             'sender_username': sender_username,
             'type': message_type,
             'is_group': True
-        }, broadcast=True)
+        }
+        # Each user joins a room named after their id on connect, so this reaches every member and nobody else
+        for member_id in member_ids:
+            emit('receive_message', payload, to=str(member_id))
     else:
         recipient_id = int(recipient_target)
         cursor.execute("""

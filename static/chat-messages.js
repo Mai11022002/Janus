@@ -53,6 +53,8 @@ export function initMessages(socket, pickerPanel) {
             alert("You've blocked this user. Unblock them to send messages.");
         } else if (data.reason === 'blocked_contact_attempted') {
             alert("A contact you blocked just tried to message you.");
+        } else if (data.reason === 'not_group_member') {
+            alert("You're no longer a member of this group, so your message wasn't sent.");
         }
     });
 

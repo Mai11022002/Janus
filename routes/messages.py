@@ -11,6 +11,24 @@ ALLOWED_EXTENSIONS = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'tiff', 'tif'
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
+# ────────────────────── Group Permission Helpers ────────────────────
+def get_group_creator(cursor, group_id):
+    """Return the creator's user id, or None if the group doesn't exist."""
+    cursor.execute("SELECT created_by FROM chat_groups WHERE id = %s", (group_id,))
+    row = cursor.fetchone()
+    if not row:
+        return None
+    return row['created_by'] if isinstance(row, dict) else row[0]
+
+def get_group_member_ids(cursor, group_id):
+    """Return the set of user ids in a group."""
+    cursor.execute("SELECT user_id FROM group_members WHERE group_id = %s", (group_id,))
+    return {row['user_id'] if isinstance(row, dict) else row[0] for row in cursor.fetchall()}
+
+def is_group_member(cursor, group_id, user_id):
+    cursor.execute("SELECT 1 FROM group_members WHERE group_id = %s AND user_id = %s", (group_id, user_id))
+    return cursor.fetchone() is not None
+
 @messages_bp.route('/messages/<int:recipient_id>')
 def get_message(recipient_id):
     sender_id = session.get('user_id')
@@ -88,6 +106,12 @@ def get_group_messages(group_id):
     
     db = get_db_connection()
     cursor = db.cursor(dictionary=True)
+
+    # Only members can read a group's messages
+    if not is_group_member(cursor, group_id, session['user_id']):
+        db.close()
+        return jsonify({'error': 'You are not a member of this group'}), 403
+
     cursor.execute("""
         SELECT m.sender_id, u.username AS sender_username, m.content, m.created_at, m.message_type, m.status
         FROM messages m
@@ -108,29 +132,46 @@ def create_group():
         return jsonify({'error': 'Unauthorized'}), 401
     
     data = request.get_json() or {}
-    group_name = data.get('name', '').strip()
-    member_ids = data.get('members', []) 
+    group_name = str(data.get('name', '')).strip()
+    raw_member_ids = data.get('members', [])
 
     if not group_name:
         return jsonify({'error': 'Group name is required'}), 400
+    if len(group_name) > 100:
+        return jsonify({'error': 'Group name must be 100 characters or fewer'}), 400
+
+    try:
+        member_ids = {int(u_id) for u_id in raw_member_ids}
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid member list'}), 400
 
     creator_id = session['user_id']
     db = get_db_connection()
     cursor = db.cursor()
 
     try:
+        # Only the creator's own contacts can be added, matching the contact list shown in the UI
+        if member_ids:
+            placeholders = ','.join(['%s'] * len(member_ids))
+            cursor.execute(
+                f"SELECT contact_user_id FROM contacts WHERE owner_id = %s AND contact_user_id IN ({placeholders})",
+                (creator_id, *member_ids),
+            )
+            allowed = {row[0] for row in cursor.fetchall()}
+            if allowed != member_ids:
+                return jsonify({'error': 'You can only add your own contacts to a group'}), 400
+
         cursor.execute("INSERT INTO chat_groups (name, created_by) VALUES (%s, %s)", (group_name, creator_id))
         group_id = cursor.lastrowid
-        all_members = set(member_ids)
-        all_members.add(creator_id)
 
-        for u_id in all_members:
-            cursor.execute("INSERT INTO group_members (group_id, user_id) VALUES (%s, %s)", (group_id, int(u_id)))       
+        for u_id in member_ids | {creator_id}:
+            cursor.execute("INSERT INTO group_members (group_id, user_id) VALUES (%s, %s)", (group_id, u_id))
         db.commit()
         return jsonify({'success': True, 'group_id': group_id, 'name': group_name})
     except Exception as e:
         db.rollback()
-        return jsonify({'error': str(e)}), 500
+        print(f"Error creating group: {e}")
+        return jsonify({'error': 'Could not create the group'}), 500
     finally:
         db.close()
 
@@ -140,24 +181,49 @@ def manage_member(group_id):
         return jsonify({'error': 'Unauthorized'}), 401
     
     data = request.get_json() or {}
-    action = data.get('action') 
-    target_user_id = data.get('user_id')
+    action = data.get('action')
 
-    if not action or not target_user_id:
-        return jsonify({'error': 'Missing parameters'}), 400
+    if action not in ('add', 'kick'):
+        return jsonify({'error': 'Action must be add or kick'}), 400
+    try:
+        target_user_id = int(data.get('user_id'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'A numeric user_id is required'}), 400
+
+    user_id = session['user_id']
     db = get_db_connection()
     cursor = db.cursor()
 
     try:
+        creator_id = get_group_creator(cursor, group_id)
+        if creator_id is None:
+            return jsonify({'error': 'Group not found'}), 404
+        # Only the person who created the group can add or remove members
+        if creator_id != user_id:
+            return jsonify({'error': 'Only the group creator can manage members'}), 403
+
+        members = get_group_member_ids(cursor, group_id)
+
         if action == 'add':
-            cursor.execute("INSERT INTO group_members (group_id, user_id) VALUES (%s, %s)", (group_id, int(target_user_id)))
-        elif action == 'kick':
-            cursor.execute("DELETE FROM group_members WHERE group_id = %s AND user_id = %s", (group_id, int(target_user_id)))
+            if target_user_id in members:
+                return jsonify({'error': 'That user is already in the group'}), 400
+            cursor.execute("SELECT 1 FROM contacts WHERE owner_id = %s AND contact_user_id = %s", (user_id, target_user_id))
+            if not cursor.fetchone():
+                return jsonify({'error': 'You can only add your own contacts'}), 400
+            cursor.execute("INSERT INTO group_members (group_id, user_id) VALUES (%s, %s)", (group_id, target_user_id))
+        else:
+            if target_user_id == creator_id:
+                return jsonify({'error': 'The creator cannot be removed; delete the group instead'}), 400
+            if target_user_id not in members:
+                return jsonify({'error': 'That user is not in the group'}), 400
+            cursor.execute("DELETE FROM group_members WHERE group_id = %s AND user_id = %s", (group_id, target_user_id))
+
         db.commit()
         return jsonify({'success': True})
     except Exception as e:
         db.rollback()
-        return jsonify({'error': str(e)}), 500
+        print(f"Error managing group member: {e}")
+        return jsonify({'error': 'Could not update the group'}), 500
     finally:
         db.close()
 
@@ -168,6 +234,13 @@ def delete_group(group_id):
     db = get_db_connection()
     cursor = db.cursor()
     try:
+        creator_id = get_group_creator(cursor, group_id)
+        if creator_id is None:
+            return jsonify({'error': 'Group not found'}), 404
+        # Only the person who created the group can delete it
+        if creator_id != session['user_id']:
+            return jsonify({'error': 'Only the group creator can delete this group'}), 403
+
         cursor.execute("DELETE FROM group_members WHERE group_id = %s", (group_id,))
         cursor.execute("DELETE FROM messages WHERE group_id = %s", (group_id,))
         cursor.execute("DELETE FROM chat_groups WHERE id = %s", (group_id,))
@@ -175,6 +248,7 @@ def delete_group(group_id):
         return jsonify({'success': True})
     except Exception as e:
         db.rollback()
-        return jsonify({'error': str(e)}), 500
+        print(f"Error deleting group: {e}")
+        return jsonify({'error': 'Could not delete the group'}), 500
     finally:
         db.close()
