@@ -11,14 +11,15 @@
 <body>
     <div class="login-container">
         <h2>💬 Janus</h2>
-        <p>Enter your username to continue</p>
+        <p>Log in to continue</p>
 
         {% if error %}
         <p class="error">{{ error }}</p>
         {% endif %}
 
         <form method="POST">
-            <input type="text" name="username" placeholder="Username" required autofocus>
+            <input type="text" name="username" placeholder="Username" autocomplete="username" required autofocus>
+            <input type="password" name="password" placeholder="Password" autocomplete="current-password" required>
             <button type="submit">Log In</button>
         </form>
         <p style="margin-top:16px; font-size:13px;">

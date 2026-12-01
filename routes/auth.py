@@ -1,5 +1,5 @@
 from flask import Blueprint, render_template, request, session, redirect, url_for
-from werkzeug.security import generate_password_hash
+from werkzeug.security import generate_password_hash, check_password_hash
 from db import get_db_connection
 
 auth_bp = Blueprint('auth', __name__)
@@ -7,16 +7,22 @@ auth_bp = Blueprint('auth', __name__)
 @auth_bp.route('/login', methods=['GET', 'POST'])
 def login():
     if request.method == 'POST':
-        username = request.form['username']
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
+
         db = get_db_connection()
         cursor = db.cursor(dictionary=True)
-        cursor.execute("SELECT * FROM users WHERE username = %s", (username,))
+        cursor.execute("SELECT id, username, password_hash FROM users WHERE username = %s", (username,))
         user = cursor.fetchone()
         db.close()
-        if user:
+
+        # Same message for a wrong username or a wrong password, so the form doesn't reveal which usernames exist
+        if user and check_password_hash(user['password_hash'], password):
+            session.clear()
             session['user_id'] = user['id']
+            session['username'] = user['username']
             return redirect(url_for('index'))
-        return render_template('login.html', error="Username not found")
+        return render_template('login.html', error="Invalid username or password")
     return render_template('login.html')
 
 @auth_bp.route('/logout')
@@ -48,7 +54,9 @@ def register():
         new_id = cursor.lastrowid
         db.close()
 
+        session.clear()
         session['user_id'] = new_id
+        session['username'] = username
         return redirect(url_for('index'))
     
     return render_template('register.html')
