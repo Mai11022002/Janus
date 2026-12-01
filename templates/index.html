@@ -68,7 +68,7 @@
             <div class="chat-list">
                 {% for user in users %}
                 <div class="chat-item{{ ' blocked-contact' if user.blocked else '' }}{{ ' unread' if user.unread_count > 0 else '' }}" id="chat-item-{{ user.id }}" data-is-online="{{ 'true' if user.is_online else 'false' }}" data-last-seen="{{ user.last_seen or '' }}" data-muted="{{ 'true' if user.muted else 'false' }}">
-                    <div class="chat-item-click-zone" onclick="selectUser({{ user.id }}, '{{ user.username }}', {{ 'true' if user.is_online else 'false' }}, '{{ user.last_seen or '' }}')" style="display: flex; align-items: center; flex: 1; width: 100%;">
+                    <div class="chat-item-click-zone" onclick='selectUser({{ user.id }}, {{ user.username|tojson }}, {{ "true" if user.is_online else "false" }}, {{ (user.last_seen or "")|string|tojson }})' style="display: flex; align-items: center; flex: 1; width: 100%;">
                         <div class="avatar"></div>
                         <div class="chat-info">
                             <h4>{{ user.username }}</h4>
@@ -88,7 +88,7 @@
                 {% endfor %}
                 {% for group in groups %}
                 <div class="chat-item" id="chat-item-group-{{ group.id }}">
-                    <div class="chat-item-click-zone" onclick="selectUser('group-{{ group.id }}', '{{ group.name }}', false, null)" style="display: flex; align-items: center; flex: 1; width: 100%;">
+                    <div class="chat-item-click-zone" onclick='selectUser("group-{{ group.id }}", {{ group.name|tojson }}, false, null)' style="display: flex; align-items: center; flex: 1; width: 100%;">
                         <div class="avatar group-avatar"></div>
                         <div class="chat-info">
                             <h4>{{ group.name }}</h4>

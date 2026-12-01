@@ -2,6 +2,24 @@ export let currentRecipientId = null;
 let activeRecipientPresence = { is_online: false, last_seen: null };
 let typingUsers = {};
 
+// ────────────────────── Safe HTML Helpers ────────────────────
+// Turn user-written text (messages, usernames, group names) into plain text so the browser never runs it as HTML
+export function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// Only show images from our own uploads or over https (GIPHY), never javascript: or other schemes
+function safeImageUrl(url) {
+    const value = String(url ?? '').trim();
+    if (value.startsWith('/static/uploads/') || value.startsWith('https://')) return value;
+    return null;
+}
+
 // ────────────────────── Select User & Load Chat History ────────────────────
 export async function selectUser(id, username, isOnline, lastSeen) {
     currentRecipientId = id;
@@ -34,19 +52,19 @@ export async function selectUser(id, username, isOnline, lastSeen) {
 
             data.messages.forEach(msg => {
                 let type = 'received';
-                let contentDisplay = msg.content;
+                let senderName = null;
                 if (msg.sender_username) {
                     if (msg.sender_username === currentProfileName) {
                         type = 'sent';
                     } else {
                         type = 'received';
-                        contentDisplay = `<strong>${msg.sender_username}:</strong> ${msg.content}`;
+                        senderName = msg.sender_username;
                     }
                 } else {
                     type = (msg.sender_id == id) ? 'received' : 'sent';
                 }
-                const msgType = getMessageType(contentDisplay, msg.message_type);
-                addMessageToScreen(contentDisplay, type, msgType, msg.created_at, msg.status);
+                const msgType = getMessageType(msg.content, msg.message_type);
+                addMessageToScreen(msg.content, type, msgType, msg.created_at, msg.status, senderName);
             });
         } else {
             container.innerHTML = '<p class="select-prompt">No messages yet. Say hi!</p>';
@@ -63,7 +81,7 @@ export async function selectUser(id, username, isOnline, lastSeen) {
 }
 
 // ────────────────────── Render Message on Screen ────────────────────
-export function addMessageToScreen(content, type, messageType = 'text', timestamp = null, status = null) {
+export function addMessageToScreen(content, type, messageType = 'text', timestamp = null, status = null, senderName = null) {
     const container = document.querySelector('.message-container');
     const msgDiv = document.createElement('div');
     msgDiv.className = `message ${type}`;
@@ -71,11 +89,15 @@ export function addMessageToScreen(content, type, messageType = 'text', timestam
     const now = timestamp ? new Date(timestamp) : new Date();
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+    // In group chats, show who sent it; the name is escaped like the message itself
+    const senderHTML = senderName ? `<strong>${escapeHtml(senderName)}:</strong> ` : '';
+
     let contentHTML = '';
-    if (messageType === 'image') {
-        contentHTML = `<img src="${content}" class="chat-image">`;
+    const imageUrl = messageType === 'image' ? safeImageUrl(content) : null;
+    if (imageUrl) {
+        contentHTML = `${senderHTML ? `<p>${senderHTML}</p>` : ''}<img src="${escapeHtml(imageUrl)}" class="chat-image">`;
     } else {
-        contentHTML = `<p>${content}</p>`;
+        contentHTML = `<p>${senderHTML}${escapeHtml(content)}</p>`;
     }
 
     const metaHTML = type === 'sent'
@@ -212,7 +234,7 @@ export function renderContactItem(user) {
     div.innerHTML = `
         <div class="avatar"></div>
         <div class="chat-info">
-            <h4>${user.username}</h4>
+            <h4>${escapeHtml(user.username)}</h4>
         </div>
         <div class="chat-item-menu">
             <button class="menu-trigger" onclick="toggleMenu(event, ${user.id})">⋮</button>
@@ -240,7 +262,7 @@ function renderHeaderPresence() {
 
     if (currentRecipientId && typingUsers[parseInt(currentRecipientId)]) {
         const typingName = typingUsers[parseInt(currentRecipientId)];
-        presenceElement.innerHTML = `<em>${typingName} is typing...</em>`;
+        presenceElement.innerHTML = `<em>${escapeHtml(typingName)} is typing...</em>`;
         presenceElement.style.color = '#2e7d32';
         return;
     }
@@ -249,7 +271,7 @@ function renderHeaderPresence() {
     if (activeRecipientPresence.is_online) {
         presenceElement.innerHTML = "Online";
     } else if (activeRecipientPresence.last_seen) {
-        presenceElement.innerHTML = `Last seen at ${activeRecipientPresence.last_seen}`;
+        presenceElement.textContent = `Last seen at ${activeRecipientPresence.last_seen}`;
     } else {
         presenceElement.innerHTML = "Offline";
     }

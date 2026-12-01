@@ -1,8 +1,11 @@
+import re
 from flask import Blueprint, render_template, request, session, redirect, url_for
 from werkzeug.security import generate_password_hash, check_password_hash
 from db import get_db_connection
 
 auth_bp = Blueprint('auth', __name__)
+
+USERNAME_PATTERN = re.compile(r'[A-Za-z0-9_.-]{3,30}')
 
 @auth_bp.route('/login', methods=['GET', 'POST'])
 def login():
@@ -37,7 +40,11 @@ def register():
         last_name = request.form['last_name']
         phone = request.form['phone']
         password = request.form['password']
-        username = request.form['username']
+        username = request.form['username'].strip()
+
+        # Usernames show up all over the UI, so keep them to plain characters
+        if not USERNAME_PATTERN.fullmatch(username):
+            return render_template('register.html', error="Username must be 3-30 characters: letters, numbers, dots, dashes or underscores")
 
         db = get_db_connection()
         cursor = db.cursor(dictionary=True)

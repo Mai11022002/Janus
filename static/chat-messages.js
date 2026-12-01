@@ -135,8 +135,7 @@ function handleReceiveMessage(data) {
             const isMe = (data.sender_username === currentProfileName);
             if (isMe) return;
             const msgType = getMessageType(data.message, data.type);
-            const contentDisplay = `<strong>${data.sender_username}:</strong> ${data.message}`;
-            addMessageToScreen(contentDisplay, 'received', msgType, null, null);
+            addMessageToScreen(data.message, 'received', msgType, null, null, data.sender_username);
         }
     } else {
         if (data.recipient_id == currentRecipientId || data.sender_id == currentRecipientId) {

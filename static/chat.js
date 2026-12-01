@@ -82,9 +82,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                             label.className = 'checklist-item';
                             label.innerHTML = `
                                 <div class="checklist-item-info">
-                                    <span>${username}</span>
+                                    <span>${ui.escapeHtml(username)}</span>
                                 </div>
-                                <input type="checkbox" class="checklist-checkbox" value="${userId}">
+                                <input type="checkbox" class="checklist-checkbox" value="${ui.escapeHtml(userId)}">
                             `;
                             checklistContainer.appendChild(label);
                         }
