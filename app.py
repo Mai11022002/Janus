@@ -12,7 +12,8 @@ app = Flask(__name__)
 app.config['SECRET_KEY'] = os.getenv('SECRET_KEY') or 'dev-key-123'
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['SESSION_COOKIE_HTTPONLY'] = True
-socketio = SocketIO(app)
+# "threading" works with gunicorn on Render and with python app.py locally
+socketio = SocketIO(app, async_mode='threading')
 
 os.makedirs(os.path.join('static', 'uploads'), exist_ok=True)
 
@@ -249,4 +250,5 @@ def handle_call_ended(data):
 if __name__ == '__main__':
     port = int(os.getenv('PORT', 5000))
     debug = os.getenv('FLASK_DEBUG', 'false').lower() == 'true'
-    socketio.run(app, host='0.0.0.0', port=port, debug=debug)
+    # Local development only; Render starts the app with gunicorn instead
+    socketio.run(app, host='0.0.0.0', port=port, debug=debug, allow_unsafe_werkzeug=True)

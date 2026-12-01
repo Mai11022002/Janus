@@ -1,5 +1,7 @@
 Flask
 Flask-SocketIO
+simple-websocket
 python-dotenv
 mysql-connector-python
-eventlet
+certifi
+gunicorn

@@ -1,3 +1,4 @@
+CREATE DATABASE IF NOT EXISTS messenger;
 USE messenger;
 
 DROP TABLE IF EXISTS group_members;
